@@ -14,6 +14,7 @@ export HOME=/root
 GO_VERSION=1.27.3
 KIND_VERSION=v0.33.0
 HELM_VERSION=v3.19.0
+UV_VERSION=0.13.15
 
 echo "pr-review setup starting"
 
@@ -37,12 +38,17 @@ fetch /tmp/helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz
 tar -C /tmp -xzf /tmp/helm.tgz linux-amd64/helm
 install -m 755 /tmp/linux-amd64/helm /usr/local/bin/helm
 
+# uv: the Python packages' tests run with `uv run pytest` (python/packages/*/tests). A single static binary, pinned like the tools above.
+fetch /tmp/uv.tgz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+tar -C /tmp -xzf /tmp/uv.tgz
+install -m 755 /tmp/uv-x86_64-unknown-linux-gnu/uv /tmp/uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/
+
 # Go: the local CLI build (kagent-cli-install) uses it; the images build inside docker.
 fetch /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
 rm -rf /usr/local/go
 tar -C /usr/local -xzf /tmp/go.tgz
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
-rm -rf /tmp/kind /tmp/helm* /tmp/linux-amd64 /tmp/go.tgz
+rm -rf /tmp/kind /tmp/helm* /tmp/linux-amd64 /tmp/go.tgz /tmp/uv.tgz /tmp/uv-x86_64-unknown-linux-gnu
 
 # docker buildx (the project asks for 0.23 or later)
 if ! docker buildx version >/dev/null 2>&1; then
@@ -96,6 +102,10 @@ git checkout -- scripts/kind/kind-config.yaml
 # One build of main warms docker's layer cache, the Go modules and the yarn cache, and fills the registry.
 # The provider key is a placeholder: the image must not hold a real key.
 MODEL_PROVIDER=openAI OPENAI_API_KEY=sk-placeholder make build
+
+# Warm the Python side: uv's Python, and every package of the workspace with the dev group (pytest, ruff), so that a pull request's tests run in
+# seconds with `uv run pytest` and need no download. The environment is in python/.venv, which the project's .gitignore leaves out, so the clone stays clean.
+(cd python && uv sync --all-packages --group dev)
 
 # Warm the install: kagent, Substrate, PostgreSQL and the PodCertificate controller bring images that main's build does
 # not. Install once so they are in the node's containerd, then uninstall. Nothing of the install may stay in the
